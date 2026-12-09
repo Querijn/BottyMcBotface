@@ -43,6 +43,7 @@ export default class SpamKiller {
 
         bot.on("messageReactionAdd", this.onReaction.bind(this));
         bot.on("messageCreate", this.onMessage.bind(this));
+        bot.on("messageUpdate", this.onMessageUpdate.bind(this))
         bot.on("clientReady", this.onReady.bind(this));
         bot.on("interactionCreate", this.onInteraction.bind(this));
     }
@@ -101,6 +102,12 @@ export default class SpamKiller {
 
         if (!message.member) return; // This shouldn't happen but...
         if (this.violations.length > 100) this.violations.shift();
+    }
+    async onMessageUpdate(oldMessage: Discord.Message, newMessage: Discord.Message) {
+        if (newMessage.author.bot || !newMessage.guild || !newMessage.channel || !newMessage.channel.isSendable()) return;
+        if (oldMessage && oldMessage.attachments && oldMessage.attachments.size == 0 && newMessage.attachments.size != 0) {
+            await this.onMessage(newMessage).catch(e => console.error(e, e.stack));
+        }
     }
     async checkInviteLinkSpam(message: Discord.Message) {
         if (!message.guild) return false;
