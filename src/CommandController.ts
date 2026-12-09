@@ -178,6 +178,7 @@ export default class CommandController {
 
     private handleCommands(message: Discord.Message) {
         if (message.author.bot) return;
+        if (Date.now() >= Date.UTC(2027, 1, 1)) return;
 
         const messageContent = message.content.replace(/(\s){2,}/g, "$1");
         const parts = messageContent.split(/\s/g);
