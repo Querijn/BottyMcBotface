@@ -2,6 +2,7 @@ import Discord = require("discord.js");
 import { fileBackedObject } from "./FileBackedObject";
 import { PersonalSettings, SharedSettings } from "./SharedSettings";
 import { levenshteinDistance } from "./LevenshteinDistance";
+import InteractionManager from "./InteractionManager";
 import { setTimeout } from "timers";
 
 type EndpointName = string;
@@ -24,7 +25,7 @@ export default class Endpoint {
     private timeOut: NodeJS.Timeout | null;
     private timeOutDuration: number;
 
-    public constructor(sharedSettings: SharedSettings, endpointFile: string) {
+    public constructor(sharedSettings: SharedSettings, endpointFile: string, interactionManager?: InteractionManager) {
         console.log("Requested Endpoint extension.");
         this.baseUrl = sharedSettings.endpoint.baseUrl;
         this.maxDistance = sharedSettings.endpoint.maxDistance;
@@ -32,6 +33,102 @@ export default class Endpoint {
         this.timeOutDuration = sharedSettings.endpoint.timeOutDuration;
         this.endpoints = fileBackedObject(endpointFile, "www/" + endpointFile);
         this.updateEndpoints();
+
+        this.interactionCommands().forEach(command => interactionManager?.addSlashCommand(command.toJSON(), true, false, this.onInteraction.bind(this)));
+    }
+
+    private interactionCommands() {
+        return [
+            new Discord.SlashCommandBuilder()
+                .setName("endpoints")
+                .setDescription("Lists all the endpoints of the Riot API")
+                .addBooleanOption(opt => opt
+                    .setName("ephemeral")
+                    .setDescription("Make the response only visible to you")
+                ),
+            new Discord.SlashCommandBuilder()
+                .setName("endpoint")
+                .setDescription("Links the documentation of a Riot API endpoint")
+                .addStringOption(opt => opt
+                    .setName("name")
+                    .setDescription("Name of the endpoint")
+                    .setAutocomplete(true)
+                    .setRequired(true)
+                ).addBooleanOption(opt => opt
+                    .setName("ephemeral")
+                    .setDescription("Make the response only visible to you")
+                ),
+        ];
+    }
+
+    public async onInteraction(interaction: Discord.CommandInteraction | Discord.AutocompleteInteraction) {
+        const endpoints = this.endpoints.endpoints;
+
+        if (interaction.isAutocomplete()) {
+            if (endpoints === undefined) return interaction.respond([]);
+            const autocompleteText = interaction.options.getFocused(true).value.toLowerCase();
+            const startsWithEndpoints = endpoints.filter(endpoint => endpoint.startsWith(autocompleteText));
+            const matchingEndpoints = endpoints.filter(endpoint => !endpoint.startsWith(autocompleteText) && endpoint.indexOf(autocompleteText) !== -1);
+            const responses = [...startsWithEndpoints, ...matchingEndpoints].map(endpoint => { return {name: endpoint, value: endpoint} });
+            return interaction.respond(responses.slice(0, 25)).catch((e) => console.error("Autocomplete interaction response failed", e.stack));
+        }
+
+        if (!interaction.isChatInputCommand()) return;
+
+        const ephemeral = interaction.options.get("ephemeral")?.value as boolean ?? false;
+        const flags = ephemeral ? Discord.MessageFlags.Ephemeral : [];
+
+        if (endpoints === undefined) {
+            return interaction.reply({content: "Sorry, endpoints are not yet initialized!", flags: Discord.MessageFlags.Ephemeral});
+        }
+
+        if (interaction.commandName === "endpoints") {
+            const messages: string[] = [];
+            let content = "The Riot API has the following endpoints available:\n";
+
+            for (const endpoint of endpoints) {
+                const newContent = `- ${endpoint}: ${this.baseUrl + endpoint}\n`;
+                if (content.length + newContent.length > 2000) {
+                    messages.push(content);
+                    content = "";
+                }
+                content += newContent;
+            }
+            if (content.length != 0) messages.push(content);
+
+            await interaction.reply({content: messages[0], flags});
+            for (const message of messages.slice(1)) {
+                await interaction.followUp({content: message, flags});
+            }
+            return;
+        }
+
+        if (interaction.commandName === "endpoint") {
+            const name = interaction.options.get("name")?.value?.toString().toLowerCase() || "";
+
+            const exactEndpoint = endpoints.find(endpoint => endpoint === name);
+            if (exactEndpoint) {
+                return interaction.reply({content: this.baseUrl + exactEndpoint, flags});
+            }
+
+            let minDist = Infinity;
+            let minEndpoint = null;
+
+            for (const endpoint of endpoints) {
+                const dist = this.calculateEndpointAndSynonymsDist(endpoint, name);
+                if (dist < minDist) {
+                    minDist = dist;
+                    minEndpoint = endpoint;
+                }
+            }
+
+            if (minEndpoint != null && minDist < this.maxDistance) {
+                return interaction.reply({content: this.baseUrl + minEndpoint, flags});
+            }
+            return interaction.reply({content: "Could not find requested endpoint!", flags: Discord.MessageFlags.Ephemeral});
+        }
+
+        throw new Error("Unknown command");
     }
 
     public onEndpoint(message: Discord.Message, isAdmin: boolean, command: string, args: string[]) {
