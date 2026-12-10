@@ -126,12 +126,8 @@ export default class Info {
         if (message.author.bot) return;
 
         const messageContent = message.content.toLowerCase();
-        if (!messageContent.includes("how long") ||
-            (!messageContent.includes("app") &&
-                !messageContent.includes("application") &&
-                !messageContent.includes("approved") &&
-                !messageContent.includes("approve") &&
-                !messageContent.includes("pending"))) return;
+        if (!/\bhow long\b/.test(messageContent) ||
+            !/\bapps?\b|\bapplications?\b|\bapproved?\b|\bapprovals?\b|\bpending\b/.test(messageContent)) return;
 
         const infoData = this.fetchInfo("how-long", true);
         if (!infoData) return;
